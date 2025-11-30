@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>$WHEEL - four.meme 转盘游戏</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+    body { margin:0; height:100vh; background: linear-gradient(135deg,#ff6b6b,#4ecdc4); font-family: 'Microsoft YaHei'; color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+    h1 { font-size: 3rem; margin-bottom:0; text-shadow: 0 0 20px rgba(0,0,0,0.5); }
+    .wheel-container { position:relative; width:320px; height:320px; margin:30px 0; }
+    canvas { border-radius:50%; box-shadow: 0 0 40px rgba(0,0,0,0.6); }
+    #spinBtn { padding:15px 60px; font-size:2rem; background:#ffd93d; color:#000; border:none; border-radius:50px; cursor:pointer; box-shadow:0 10px 30px rgba(0,0,0,0.3); }
+    #spinBtn:disabled { background:#666; cursor:not-allowed; }
+    .pointer { position:absolute; top:-15px; left:50%; transform:translateX(-50%); width:0; height:0; border-left:20px solid transparent; border-right:20px solid transparent; border-bottom:50px solid #ffd93d; z-index:10; }
+    .info { margin-top:20px; font-size:1.3rem; }
+    .result { margin-top:20px; font-size:2rem; font-weight:bold; min-height:60px; }
+</style>
+</head>
+<body>
+
+<h1>$WHEEL 转盘</h1>
+<div class="wheel-container">
+    <div class="pointer"></div>
+    <canvas id="wheel" width="320" height="320"></canvas>
+</div>
+
+<button id="spinBtn">0.005 BNB 转一转！</button>
+<div class="info">当前钱包: <span id="account">请连接钱包</span></div>
+<div class="result" id="result"></div>
+
+<!-- Web3 -->
+<script src="https://cdn.jsdelivr.net/npm/web3@4.3.0/dist/web3.min.js"></script>
+<script>
+const CONTRACT_ADDRESS = "0x把这里换成你刚才部署的合约地址！！！"; // ←←← 必须改！
+const BET_AMOUNT = "0.005"; // BNB
+
+const sectors = [
+    {color:"#ff4d4d", text:"归零",    multi:0},
+    {color:"#ffd93d", text:"2×",      multi:2},
+    {color:"#ff4d4d", text:"归零",    multi:0},
+    {color:"#51cf66", text:"3×",      multi:3},
+    {color:"#ff4d4d", text:"归零",    multi:0},
+    {color:"#ffd93d", text:"2×",      multi:2},
+    {color:"#ff4d4d", text:"归零",    multi:0},
+    {color:"#ff6b6b", text:"5× 暴击！",multi:5}
+];
+
+let web3, account, contract;
+let isSpinning = false;
+
+async function init() {
+    if (window.ethereum) {
+        web3 = new Web3(window.ethereum);
+        const chainId = await web3.eth.getChainId();
+        if (chainId !== 56) {
+            alert("请切换到 BNB Smart Chain 主网！");
+            try { await ethereum.request({ method: 'wallet_switchEthereumChain', params:[{chainId:'0x38'}]}); } catch(e) {}
+        }
+        document.getElementById("spinBtn").addEventListener("click", connectAndSpin);
+    } else {
+        alert("请安装 MetaMask！");
+    }
+}
+
+async function connectAndSpin() {
+    if (isSpinning) return;
+    const accounts = await ethereum.request({ method: 'eth_requestAccounts' });
+    account = accounts[0];
+    document.getElementById("account").innerText = account.slice(0,6)+"..."+account.slice(-4);
+
+    const abi = [{"inputs":[],"name":"spin","outputs":[],"stateMutability":"payable","type":"function"}];
+    contract = new web3.eth.Contract(abi, CONTRACT_ADDRESS);
+
+    isSpinning = true;
+    document.getElementById("spinBtn").disabled = true;
+    document.getElementById("result").innerText = "转盘转动中...";
+
+    try {
+        await contract.methods.spin().send({
+            from: account,
+            value: web3.utils.toWei(BET_AMOUNT, "ether")
+        });
+        // 成功后前端模拟转盘动画
+        const resultSector = Math.floor(Math.random() * 8);
+        spinWheelTo(resultSector);
+    } catch (err) {
+        alert("交易失败或拒绝: " + err.message);
+        resetButton();
+    }
+}
+
+function spinWheelTo(finalSector) {
+    const canvas = document.getElementById("wheel");
+    const ctx = canvas.getContext("2d");
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+    const radius = 150;
+
+    let currentAngle = 0;
+    const spins = 5 + Math.random() * 5; // 转 5~10 圈
+    const finalAngle = spins * 360 + (finalSector * 45) + 22.5; // 每个扇区 45°
+
+    function draw() {
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+
+        sectors.forEach((s,i) => {
+            const start = (i*45 + currentAngle) * Math.PI/180;
+            const end = ((i+1)*45 + currentAngle) * Math.PI/180;
+
+            ctx.beginPath();
+            ctx.moveTo(centerX, centerY);
+            ctx.arc(centerX, centerY, radius, start, end);
+            ctx.fillStyle = s.color;
+            ctx.fill();
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            // 文字
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            ctx.rotate((i*45 + 22.5 + currentAngle) * Math.PI/180);
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#000";
+            ctx.font = "bold 20px Arial";
+            ctx.fillText(s.text, 100, 10);
+            ctx.restore();
+        });
+    }
+
+    let startTime = null;
+    function animate(timestamp) {
+        if (!startTime) startTime = timestamp;
+        const progress = timestamp - startTime;
+        currentAngle = easeOut(progress, 0, finalAngle, 4000); // 4秒动画
+
+        draw();
+
+        if (progress < 4000) {
+            requestAnimationFrame(animate);
+        } else {
+            // 动画结束，显示结果
+            const won = sectors[finalSector].multi;
+            if (won === 0) {
+                document.getElementById("result").innerHTML = `<span style="color:#ff4d4d">很遗憾，归零了！</span>`;
+            } else {
+                document.getElementById("result").innerHTML = `恭喜！获得 <span style="color:#ffd93d">${won}×</span> 奖励！`;
+            }
+            resetButton();
+        }
+    }
+
+    requestAnimationFrame(animate);
+}
+
+function easeOut(t, b, c, d) {
+    return c * ((t = t/d - 1) * t * t + 1) + b;
+}
+
+function resetButton() {
+    isSpinning = false;
+    document.getElementById("spinBtn").disabled = false;
+    document.getElementById("spinBtn").innerText = "0.005 BNB 再转一转！";
+}
+
+function drawStaticWheel() {
+    spinWheelTo(0); // 随便画一次
+    currentAngle = 0;
+    draw();
+}
+
+drawStaticWheel();
+init();
+</script>
+</body>
+</html>
